@@ -190,6 +190,7 @@ def _act(action: Callable[[BrowserSession], dict[str, Any]]) -> dict[str, Any]:
     def _run(worker):
         session = worker.session()
         before = list(session.context.pages)
+        before_url = session.page.url
         result = action(session)
         # The sync Playwright client only processes browser events (including
         # popup creation) while an API roundtrip is in flight — sleeping does
@@ -211,12 +212,31 @@ def _act(action: Callable[[BrowserSession], dict[str, Any]]) -> dict[str, Any]:
             session.page.wait_for_load_state("domcontentloaded", timeout=2500)
         except Exception:
             pass
+        # SPA soft navigations (Turbo/pjax/history.pushState) never hit
+        # wait_for_load_state. Poll briefly for a URL change so the response
+        # reflects where the browser actually ended up.
+        navigated = new_pages != [] or session.page.url != before_url
+        if not navigated:
+            for _ in range(6):
+                time.sleep(0.1)
+                if session.page.url != before_url:
+                    navigated = True
+                    break
+                try:
+                    session.page.evaluate("1")
+                except Exception:
+                    break
+            if navigated:
+                try:
+                    session.page.wait_for_load_state("domcontentloaded", timeout=1500)
+                except Exception:
+                    pass
         session.check_current_scope()
         try:
             title = session.page.title()
         except Exception:
             title = ""
-        return {**result, "url": session.page.url, "title": title}
+        return {**result, "url": session.page.url, "title": title, "navigated": navigated}
     return get_worker().call(_run)
 
 

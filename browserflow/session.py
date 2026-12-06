@@ -31,14 +31,22 @@ _OBSERVE_JS = r"""
     if(el.id && !/^[0-9]/.test(el.id)) return '#'+CSS.escape(el.id);
     const parts=[];
     let node=el;
-    while(node && node.nodeType===1 && parts.length<4){
+    while(node && node.nodeType===1){
       let part=node.tagName.toLowerCase();
-      if(node.getAttribute('name')){part+='[name="'+CSS.escape(node.getAttribute('name'))+'"]';parts.unshift(part);break}
+      const nm=node.getAttribute('name');
+      if(nm)part+='[name="'+CSS.escape(nm)+'"]';
       const parent=node.parentElement;
-      if(!parent)break;
-      const same=[...parent.children].filter(c=>c.tagName===node.tagName);
-      if(same.length>1)part+=':nth-of-type('+(same.indexOf(node)+1)+')';
+      if(parent){
+        const same=[...parent.children].filter(c=>c.tagName===node.tagName);
+        if(same.length>1)part+=':nth-of-type('+(same.indexOf(node)+1)+')';
+      }
       parts.unshift(part);
+      const sel=parts.join('>');
+      // Stop as soon as the accumulated path uniquely identifies the element;
+      // otherwise keep climbing. Without this, repeated structures (file rows,
+      // list items) all collapse onto the same ambiguous selector.
+      try{if(document.querySelectorAll(sel).length===1)return sel}catch(e){}
+      if(!parent||node.tagName==='BODY')break;
       node=parent;
     }
     return parts.join('>');
