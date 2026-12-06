@@ -144,8 +144,16 @@ class BrowserSession:
 
         def guard(route, request):
             try:
-                if request.is_navigation_request() and request.frame == self.page.main_frame:
-                    scope.check_url(request.url, "navigation")
+                if request.is_navigation_request():
+                    try:
+                        is_main = request.frame == self.page.main_frame
+                    except PlaywrightError:
+                        # Frame lookup fails for navigations issued before the
+                        # frame object exists — that is the initial main-frame
+                        # navigation, which must be scope-checked.
+                        is_main = True
+                    if is_main:
+                        scope.check_url(request.url, "navigation")
             except ScopeError:
                 route.abort("blockedbyclient")
                 return

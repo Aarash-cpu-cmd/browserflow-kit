@@ -26,8 +26,10 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from mcp.server.mcpserver import MCPServer, Image
+from mcp.server.mcpserver.exceptions import ToolError
+from playwright.sync_api import Error as PlaywrightError
 
-from .errors import ScopeError, StepError
+from .errors import BrowserFlowError, ScopeError, StepError
 from .models import Workflow
 from .policy import Scope, host_matches, is_local_or_private_host, normalize_host, validate_step_urls
 from .runner import run_workflow
@@ -104,18 +106,45 @@ class BrowserWorker:
         ok, value = result_q.get()
         if ok:
             return value
+        # MCP treats non-ToolError exceptions as crashes and withholds their
+        # text from the client. BrowserFlow and Playwright failures are
+        # anticipated operational errors the agent must read to recover, so
+        # translate them; anything else keeps crash semantics.
+        if isinstance(value, ToolError):
+            raise value
+        if isinstance(value, (BrowserFlowError, PlaywrightError)):
+            detail = " ".join(str(value).split())[:500]
+            raise ToolError(detail) from value
         raise value
 
     # -- helpers executed on the worker thread --
 
+    def _session_alive(self, session: BrowserSession) -> bool:
+        """Cheap liveness probe: a crashed or externally closed browser makes
+        any page operation raise, so evaluate a trivial expression."""
+        try:
+            session.page.evaluate("1")
+            return True
+        except Exception:
+            return False
+
     def session(self) -> BrowserSession:
-        if self._session is None or self._session.page is None:
-            self._session = BrowserSession(
-                scope=scope_from_env(),
-                headless=os.environ.get("BROWSERFLOW_HEADED") != "1",
-                user_data_dir=os.environ.get("BROWSERFLOW_PROFILE_DIR") or None,
-            )
-            self._session.start()
+        if self._session is not None and self._session.page is not None:
+            if self._session_alive(self._session):
+                return self._session
+            # Stale browser (crashed, killed, or window closed): tear it down
+            # quietly and fall through to recreation.
+            try:
+                self._session.close()
+            except Exception:
+                pass
+            self._session = None
+        self._session = BrowserSession(
+            scope=scope_from_env(),
+            headless=os.environ.get("BROWSERFLOW_HEADED") != "1",
+            user_data_dir=os.environ.get("BROWSERFLOW_PROFILE_DIR") or None,
+        )
+        self._session.start()
         return self._session
 
     def shutdown(self) -> None:
@@ -150,9 +179,45 @@ def reset_worker() -> None:
             _worker = None
 
 
-def _after_action(session) -> dict[str, Any]:
-    session.check_current_scope()
-    return {"url": session.page.url, "title": session.page.title()}
+def _act(action: Callable[[BrowserSession], dict[str, Any]]) -> dict[str, Any]:
+    """Run a page-mutating action on the worker thread, then settle.
+
+    Settling means: follow a newly opened tab (e.g. target=_blank links),
+    give any triggered navigation a chance to commit, then report the
+    resulting page state. Without this the agent observes pre-action state
+    or reads the old tab after the browser moved on.
+    """
+    def _run(worker):
+        session = worker.session()
+        before = list(session.context.pages)
+        result = action(session)
+        # The sync Playwright client only processes browser events (including
+        # popup creation) while an API roundtrip is in flight — sleeping does
+        # not pump them. Alternate evaluation roundtrips with short sleeps to
+        # give a target=_blank tab a chance to materialize.
+        new_pages = []
+        for _ in range(5):
+            new_pages = [p for p in session.context.pages if p not in before]
+            if new_pages:
+                break
+            try:
+                session.page.evaluate("1")
+            except Exception:
+                break
+            time.sleep(0.05)
+        if new_pages:
+            session.page = new_pages[-1]
+        try:
+            session.page.wait_for_load_state("domcontentloaded", timeout=2500)
+        except Exception:
+            pass
+        session.check_current_scope()
+        try:
+            title = session.page.title()
+        except Exception:
+            title = ""
+        return {**result, "url": session.page.url, "title": title}
+    return get_worker().call(_run)
 
 
 # ---------------------------------------------------------------- tools
@@ -176,63 +241,57 @@ def tool_observe() -> dict[str, Any]:
 
 def tool_click(selector: str) -> dict[str, Any]:
     """Click an element. Accepts CSS or Playwright engines like text=Submit or role=button."""
-    def _run(worker):
-        session = worker.session()
+    def action(session):
         session.page.click(selector, timeout=10_000)
-        return {"clicked": selector, **_after_action(session)}
-    return get_worker().call(_run)
+        return {"clicked": selector}
+    return _act(action)
 
 
 def tool_type(selector: str, text: str, clear: bool = True) -> dict[str, Any]:
     """Type text into an input or editable element."""
-    def _run(worker):
-        session = worker.session()
+    def action(session):
         if clear:
             session.page.fill(selector, text, timeout=10_000)
         else:
             session.page.click(selector, timeout=10_000)
             session.page.keyboard.type(text)
-        return {"typed_chars": len(text), **_after_action(session)}
-    return get_worker().call(_run)
+        return {"typed_chars": len(text)}
+    return _act(action)
 
 
 def tool_press_key(key: str) -> dict[str, Any]:
     """Press a keyboard key such as Enter, Tab, Escape, or Control+A."""
-    def _run(worker):
-        session = worker.session()
+    def action(session):
         session.page.keyboard.press(key)
-        return {"key": key, **_after_action(session)}
-    return get_worker().call(_run)
+        return {"key": key}
+    return _act(action)
 
 
 def tool_select_option(selector: str, value: str) -> dict[str, Any]:
     """Select an option in a <select> element by value."""
-    def _run(worker):
-        session = worker.session()
+    def action(session):
         session.page.select_option(selector, value=value, timeout=10_000)
-        return {"selected": value, **_after_action(session)}
-    return get_worker().call(_run)
+        return {"selected": value}
+    return _act(action)
 
 
 def tool_set_checkbox(selector: str, checked: bool) -> dict[str, Any]:
     """Check or uncheck a checkbox input."""
-    def _run(worker):
-        session = worker.session()
+    def action(session):
         session.page.set_checked(selector, checked, timeout=10_000)
-        return {"checked": checked, **_after_action(session)}
-    return get_worker().call(_run)
+        return {"checked": checked}
+    return _act(action)
 
 
 def tool_scroll(selector: str | None = None, x: int = 0, y: int = 600) -> dict[str, Any]:
     """Scroll the page by x/y pixels, or scroll an element into view."""
-    def _run(worker):
-        session = worker.session()
+    def action(session):
         if selector:
             session.page.locator(selector).first.scroll_into_view_if_needed(timeout=10_000)
         else:
             session.page.mouse.wheel(x, y)
-        return {"scrolled": True, **_after_action(session)}
-    return get_worker().call(_run)
+        return {"scrolled": True}
+    return _act(action)
 
 
 def tool_extract_text(selector: str, all_matches: bool = False) -> dict[str, Any]:
@@ -259,19 +318,34 @@ def tool_screenshot(full_page: bool = False) -> Image:
 def tool_run_workflow(workflow: dict[str, Any]) -> dict[str, Any]:
     """Run a complete BrowserFlow workflow document in a fresh scoped browser
     and return the run summary. Use this for repeatable, reviewable tasks."""
-    wf = Workflow.from_dict(workflow)
-    validate_step_urls(wf)
-
     def _run(worker):
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        out = artifacts_root() / f"{stamp}-{wf.name}"
-        summary = run_workflow(
-            wf,
-            artifacts_dir=out,
-            headless=os.environ.get("BROWSERFLOW_HEADED") != "1",
-            user_data_dir=os.environ.get("BROWSERFLOW_PROFILE_DIR") or None,
-        )
-        return summary.to_dict()
+        # The sync Playwright API permits only one driver instance per thread,
+        # and the interactive session already owns the worker thread's instance.
+        # Batch workflows therefore run on their own short-lived thread.
+        box: dict[str, Any] = {}
+
+        def _batch():
+            try:
+                wf = Workflow.from_dict(workflow)
+                validate_step_urls(wf)
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                out = artifacts_root() / f"{stamp}-{int(time.time() * 1000) % 100000}-{wf.name}"
+                summary = run_workflow(
+                    wf,
+                    artifacts_dir=out,
+                    headless=os.environ.get("BROWSERFLOW_HEADED") != "1",
+                    user_data_dir=os.environ.get("BROWSERFLOW_PROFILE_DIR") or None,
+                )
+                box["result"] = summary.to_dict()
+            except Exception as exc:
+                box["error"] = exc
+
+        thread = threading.Thread(target=_batch, daemon=True, name="browserflow-batch")
+        thread.start()
+        thread.join()
+        if "error" in box:
+            raise box["error"]
+        return box["result"]
     return get_worker().call(_run)
 
 
