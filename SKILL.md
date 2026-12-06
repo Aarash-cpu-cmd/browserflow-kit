@@ -5,7 +5,7 @@ description: Build and run scope-controlled browser automation workflows for aut
 
 # BrowserFlow Kit
 
-BrowserFlow Kit executes declarative JSON browser workflows through Chrome DevTools Protocol. Use it for QA, internal operations, accessibility checks, approved data entry, fixture testing, and other authorized automation.
+BrowserFlow Kit executes declarative JSON browser workflows with Playwright. Selectors accept Playwright syntax (CSS by default, plus text=, role=, xpath= engines), and click/fill/select auto-wait for actionability. Use it for QA, internal operations, accessibility checks, approved data entry, fixture testing, and other authorized automation.
 
 ## Mandatory safety rules
 

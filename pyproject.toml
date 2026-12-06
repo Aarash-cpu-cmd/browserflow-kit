@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "browserflow-kit"
 version = "0.2.0"
-description = "Scope-controlled browser automation workflows over Chrome DevTools Protocol"
+description = "Scope-controlled browser automation workflows powered by Playwright"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [{name = "Aarash-cpu-cmd"}]
-dependencies = ["websockets>=12,<16"]
+dependencies = ["playwright>=1.48,<2"]
 
 [project.scripts]
 browserflow = "browserflow.cli:main"

@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 from pathlib import Path
 
+from playwright.sync_api import sync_playwright, Error as PlaywrightError
+
 from . import __version__
-from .cdp import targets
 from .errors import BrowserFlowError
 from .runner import run_workflow
 from .workflow import load_workflow, write_example
@@ -53,11 +53,15 @@ def cmd_run(args) -> int:
 
 
 def cmd_tabs(args) -> int:
-    async def go():
-        return await targets(args.port)
     try:
-        items = asyncio.run(go())
-    except Exception as e:
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{args.port}")
+            items = [
+                {"url": page.url, "title": page.title()}
+                for context in browser.contexts
+                for page in context.pages
+            ]
+    except (PlaywrightError, Exception) as e:
         return _print_error(e)
     print(json.dumps(items, indent=2, ensure_ascii=False))
     return 0

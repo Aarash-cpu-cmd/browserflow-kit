@@ -1,7 +1,6 @@
 """Workflow runner: browser lifecycle, retries, pacing, artifacts."""
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 import time
@@ -10,11 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from .actions import execute_step
-from .browser import BrowserProcess, find_browser
-from .cdp import close_tab, new_tab, TabSession
-from .errors import BrowserFlowError, StepError
+from .errors import StepError
 from .models import Workflow
 from .policy import Scope
+from .session import BrowserSession
 
 
 def _slug(name: str) -> str:
@@ -39,14 +37,10 @@ class RunSummary:
         }
 
 
-async def _check_current_scope(tab, scope: Scope) -> None:
-    url = await tab.current_url()
-    if not url or url in {"about:blank", "chrome-error://chromewebdata/"}:
-        return
-    scope.check_url(url, "current page")
+_NETWORK_ACTIONS = {"navigate", "click", "type_text", "press_key", "select_option", "set_checkbox"}
 
 
-async def run_workflow_async(
+def run_workflow(
     workflow: Workflow,
     artifacts_dir: str | Path | None = None,
     browser_executable: str | None = None,
@@ -54,34 +48,38 @@ async def run_workflow_async(
     headless: bool = True,
     user_data_dir: str | None = None,
     keep_browser: bool = False,
+    session: BrowserSession | None = None,
 ) -> RunSummary:
+    """Execute a validated workflow and return a RunSummary.
+
+    Pass an existing ``session`` to run inside a caller-managed browser
+    (used by interactive hosts); otherwise a scoped browser is launched
+    and torn down around the run.
+    """
     stamp = time.strftime("%Y%m%d-%H%M%S")
     root = Path(artifacts_dir or Path("runs") / f"{stamp}-{_slug(workflow.name)}")
     root.mkdir(parents=True, exist_ok=True)
     scope = Scope(workflow.allowed_domains, workflow.allow_local, workflow.allow_file)
 
-    browser: BrowserProcess | None = None
-    browser_port = port
-    if browser_port is None:
-        browser = BrowserProcess(find_browser(browser_executable), headless=headless, user_data_dir=user_data_dir)
-        await browser.start()
-        browser_port = browser.port
+    owns_session = session is None
+    if owns_session:
+        session = BrowserSession(
+            scope=scope,
+            headless=headless,
+            executable=browser_executable,
+            port=port,
+            user_data_dir=user_data_dir,
+        )
 
-    target = None
-    tab = None
     variables = dict(workflow.variables)
     initial_keys = set(variables)
     summary = RunSummary(status="running", artifact_dir=str(root))
     started = time.time()
+
     try:
-        initial_url = workflow.base_url or "about:blank"
+        session.start()
         if workflow.base_url:
-            scope.check_url(workflow.base_url, "base_url")
-        target = await new_tab(initial_url, port=browser_port)
-        tab = await TabSession.open(target)
-        if workflow.base_url:
-            await tab.wait_ready()
-            await _check_current_scope(tab, scope)
+            session.open_url(workflow.base_url, timeout_ms=30_000)
 
         last_network_action = 0.0
         for index, step in enumerate(workflow.steps):
@@ -91,22 +89,22 @@ async def run_workflow_async(
             for attempt in range(step.retries + 1):
                 try:
                     if step.delay_ms:
-                        await asyncio.sleep(step.delay_ms / 1000)
-                    if step.action in {"navigate", "click", "type_text", "press_key", "select_option", "set_checkbox"}:
+                        time.sleep(step.delay_ms / 1000)
+                    if step.action in _NETWORK_ACTIONS:
                         elapsed = time.time() - last_network_action
                         minimum = workflow.min_interval_ms / 1000
                         if elapsed < minimum:
-                            await asyncio.sleep(minimum - elapsed)
+                            time.sleep(minimum - elapsed)
                         last_network_action = time.time()
-                    result = await execute_step(
-                        tab,
+                    result = execute_step(
+                        session,
                         step,
                         variables,
                         root,
                         scope,
                         allow_javascript=workflow.allow_javascript,
                     )
-                    await _check_current_scope(tab, scope)
+                    session.check_current_scope()
                     record["status"] = "succeeded"
                     record["result"] = result
                     record["attempts"].append({"attempt": attempt + 1, "status": "succeeded"})
@@ -116,7 +114,7 @@ async def run_workflow_async(
                     failed = e
                     record["attempts"].append({"attempt": attempt + 1, "status": "failed", "error": str(e)[:500]})
                     if attempt < step.retries:
-                        await asyncio.sleep(min(2 ** attempt, 8))
+                        time.sleep(min(2 ** attempt, 8))
             if failed is not None:
                 if step.optional:
                     record["status"] = "skipped"
@@ -129,11 +127,8 @@ async def run_workflow_async(
         summary.status = "failed"
         summary.error = str(e)[:1000]
         try:
-            if tab:
-                data = await tab.capture_screenshot()
-                if data:
-                    import base64
-                    (root / "failure.png").write_bytes(base64.b64decode(data))
+            if session and session.page:
+                (root / "failure.png").write_bytes(session.screenshot_bytes())
         except Exception:
             pass
     finally:
@@ -142,26 +137,9 @@ async def run_workflow_async(
         report["workflow"] = workflow.name
         report["duration_ms"] = int((time.time() - started) * 1000)
         try:
-            (root / "run.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + chr(10), encoding="utf-8")
+            (root / "run.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         except Exception:
             pass
-        if tab:
-            try:
-                await tab.close()
-            except Exception:
-                pass
-        if target and browser_port:
-            try:
-                await close_tab(target.get("id", ""), port=browser_port)
-            except Exception:
-                pass
-        if browser and not keep_browser:
-            await browser.stop()
+        if owns_session and session and not keep_browser:
+            session.close()
     return summary
-
-
-def run_workflow(workflow: Workflow, **kwargs) -> RunSummary:
-    try:
-        return asyncio.run(run_workflow_async(workflow, **kwargs))
-    except BrowserFlowError:
-        raise

@@ -4,7 +4,7 @@
 
 # BrowserFlow Kit
 
-**Scope-controlled browser workflows through the Chrome DevTools Protocol.**
+**Scope-controlled browser automation workflows powered by Playwright.**
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-55e6a5?style=flat-square)](requirements.txt)
 [![Workflows](https://img.shields.io/badge/workflows-declarative%20JSON-4ed7ff?style=flat-square)](examples/example-com.json)
@@ -13,7 +13,7 @@
 
 </div>
 
-BrowserFlow Kit turns an inspectable JSON workflow into a real Chromium session, executes each step through the Chrome DevTools Protocol, and writes a replayable artifact bundle for authorized web operations.
+BrowserFlow Kit turns an inspectable JSON workflow into a real browser session driven by Playwright, executes each step with auto-waiting actions, and writes a replayable artifact bundle for authorized web operations.
 
 It is designed for legitimate operational work: regression checks, internal admin workflows, accessibility audits, fixture-driven QA, data entry approved by the target service, and browser-mediated tasks on systems you own or are explicitly allowed to automate.
 
@@ -21,7 +21,8 @@ It is designed for legitimate operational work: regression checks, internal admi
 
 - **Declarative workflows** — JSON documents with named steps, timeouts, retries, pacing, and variable substitution.
 - **Explicit scope control** — every HTTP workflow declares `allowed_domains`; redirects outside scope stop the run. Localhost and `file://` fixtures require explicit opt-in.
-- **Full browser lifecycle** — launch Chromium/Chrome, attach to an existing CDP port, use a dedicated local profile directory, or run headless on a server.
+- **Full browser lifecycle** — launch system Chrome/Edge or Playwright-managed Chromium, attach to an existing browser over CDP, use a dedicated local profile directory, or run headless on a server.
+- **Interactive sessions** — `BrowserSession` exposes `open_url` / `observe` / action primitives so an AI agent can drive the browser step by step, not only through batch workflows.
 - **Practical browser actions** — navigate, wait, click, type, select, checkbox, scroll, extract text/attributes, inspect media state, capture HTML and screenshots.
 - **Run evidence** — each run writes `run.json`, step results, failure screenshots when available, and requested page artifacts.
 - **Agent-friendly contract** — `SKILL.md` explains how an AI agent should construct and validate workflows before running them.
@@ -34,6 +35,9 @@ BrowserFlow Kit intentionally does **not** include CAPTCHA solving, anti-bot eva
 
 ```bash
 python -m pip install -r requirements.txt
+
+# Optional: use Playwright-managed Chromium if you have no system Chrome/Edge
+python -m playwright install chromium
 
 # Write and validate an example workflow
 python -m browserflow.cli init workflow.json
@@ -105,7 +109,7 @@ JavaScript evaluation is powerful and therefore opt-in:
 | `wait_for_function` | Wait for a JavaScript predicate; requires `allow_javascript` |
 | `click` | Click a selector |
 | `type_text` | Focus and type into an input, textarea, or editable node |
-| `press_key` | Send a key through CDP input events |
+| `press_key` | Send a real key event through Playwright |
 | `select_option` | Select a `<select>` value |
 | `set_checkbox` | Set checkbox state |
 | `scroll` | Scroll the page or bring an element into view |
