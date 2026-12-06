@@ -7,6 +7,10 @@ description: Build and run scope-controlled browser automation workflows for aut
 
 BrowserFlow Kit executes declarative JSON browser workflows with Playwright. Selectors accept Playwright syntax (CSS by default, plus text=, role=, xpath= engines), and click/fill/select auto-wait for actionability. Use it for QA, internal operations, accessibility checks, approved data entry, fixture testing, and other authorized automation.
 
+## MCP mode (preferred when available)
+
+If the `browserflow` MCP server is connected, prefer its tools over writing batch workflows blindly. Interactive loop: call `browser_open` with the target URL, read the returned interactive elements, act with `browser_click` / `browser_type` / `browser_press_key`, then call `browser_observe` or `browser_screenshot` again before the next action. Never chain multiple actions without observing in between. Use `browser_run_workflow` only when the full procedure is known and repeatable. The MCP server enforces its own scope rules through environment variables — a `ScopeError` means the operation is outside the operator-approved boundary; do not try to work around it.
+
 ## Mandatory safety rules
 
 1. Always declare exact `allowed_domains` for HTTP workflows.

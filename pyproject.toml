@@ -12,8 +12,12 @@ license = {text = "MIT"}
 authors = [{name = "Aarash-cpu-cmd"}]
 dependencies = ["playwright>=1.48,<2"]
 
+[project.optional-dependencies]
+mcp = ["mcp>=2,<3"]
+
 [project.scripts]
 browserflow = "browserflow.cli:main"
+browserflow-mcp = "browserflow.mcp_server:main"
 
 [tool.setuptools.packages.find]
 include = ["browserflow*"]
