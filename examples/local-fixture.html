@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>BrowserFlow fixture</title></head>
+<body>
+  <main>
+    <h1>Fixture ready</h1>
+    <label>Name <input id="name" data-testid="name-input"></label>
+    <button id="save" data-testid="save-button" onclick="document.querySelector('#result').textContent='Saved '+document.querySelector('#name').value">Save</button>
+    <p id="result" data-testid="result"></p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "local-fixture-smoke",
+  "base_url": "file:///REPLACE/ME/examples/local-fixture.html",
+  "allow_file": true,
+  "allow_local": true,
+  "steps": [
+    {"action": "wait_for_selector", "params": {"selector": "[data-testid='name-input']"}},
+    {"action": "type_text", "params": {"selector": "[data-testid='name-input']", "text": "BrowserFlow"}},
+    {"action": "click", "params": {"selector": "[data-testid='save-button']", "wait_ms": 200}},
+    {"action": "extract_text", "params": {"selector": "[data-testid='result']", "save_as": "result"}},
+    {"action": "screenshot", "params": {"path": "fixture.png"}}
+  ]
+}

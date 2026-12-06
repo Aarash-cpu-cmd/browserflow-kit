@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "browserflow-kit"
+version = "0.2.0"
+description = "Scope-controlled browser automation workflows over Chrome DevTools Protocol"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "Aarash-cpu-cmd"}]
+dependencies = ["websockets>=12,<16"]
+
+[project.scripts]
+browserflow = "browserflow.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["browserflow*"]

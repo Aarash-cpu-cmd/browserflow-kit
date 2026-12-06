@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+.env
+.env.*
+!.env.example
+
+# BrowserFlow runtime evidence and local profiles
+runs/
+artifacts/
+.browser-profile/
+browser-profile/
+failure.png
+
+# Local secrets and exported browser state
+cookies*.json
+storage-state*.json
+session*.json
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
